@@ -243,7 +243,13 @@ def render_graph(series_list: List[Tuple[str, List[datetime], List[int]]], start
         axes.plot(date2num(times), stars, color=_COLORS[index % len(_COLORS)], linewidth=2, label=name)
 
     axes.set_xlim(date2num(start), date2num(end))
-    axes.set_ylim(bottom=0)
+    starts = [stars[0] for _, _, stars in series_list if stars]
+    if starts:
+        low = min(starts)
+        peak = max(max(stars) for _, _, stars in series_list if stars)
+        axes.set_ylim(bottom=max(0, low - 0.05 * (peak - low)))
+    else:
+        axes.set_ylim(bottom=0)
     axes.grid(True, color="#dddddd", linewidth=0.6)
     axes.xaxis.set_major_formatter(DateFormatter("%d.%m.%Y %H:%M"))
     for label in axes.get_xticklabels() + axes.get_yticklabels():
