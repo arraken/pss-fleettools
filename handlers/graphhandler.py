@@ -146,7 +146,8 @@ async def record_snapshot(bot: "FleetToolsBot") -> int:
 
 
 async def record_hourly_snapshot(bot: "FleetToolsBot") -> int:
-    """Tallies tournament attacks used per fleet (6 - tournament_bonus_score per member, out of 6 per member).
+    """Tallies tournament attacks used per fleet (sum of tournament_bonus_score, which counts attacks used;
+    6 - score is what remains), out of 6 per member.
     Calls list_users once per ranked fleet, ATTEMPTS_API_DELAY seconds apart to avoid rate limiting.
     Does nothing outside the tournament. Returns the number of fleets stored."""
     now = datetime.now(timezone.utc)
@@ -163,7 +164,7 @@ async def record_hourly_snapshot(bot: "FleetToolsBot") -> int:
         except Exception as e:
             bot.logger.warning(f"list_users failed for fleet {alliance.alliance_id}: {e}")
             continue
-        used = sum(max(0, min(ATTACKS_PER_DAY, ATTACKS_PER_DAY - (u.tournament_bonus_score or 0))) for u in users)
+        used = sum(max(0, min(ATTACKS_PER_DAY, u.tournament_bonus_score or 0)) for u in users)
         rows.append(TournamentAttempts(alliance_id=alliance.alliance_id, timestamp=_naive(now),
                                        used=used, maximum=len(users) * ATTACKS_PER_DAY))
 
@@ -260,7 +261,10 @@ def render_graph(series_list: List[Tuple[str, List[datetime], List[int]]], start
     fmt = "%H:%M %d.%m.%Y"
     figure.suptitle(f"Stars for the period {start.strftime(fmt)} - {end.strftime(fmt)} (UTC)",
                     fontsize=14, fontweight="bold", y=0.97)
-    axes.legend(loc="center left", bbox_to_anchor=(1.01, 0.5), frameon=False, prop={"weight": "bold", "size": 11})
+    legend = axes.legend(title="Fleet (Attacks Used/Max)", loc="center left", bbox_to_anchor=(1.01, 0.5), frameon=False,
+                         prop={"weight": "bold", "size": 11}, title_fontproperties={"weight": "bold", "size": 12})
+    legend.get_title().set_ha("left")
+    legend._legend_box.align = "left"
 
     buffer = io.BytesIO()
     figure.savefig(buffer, format="png")
