@@ -30,12 +30,14 @@ class TimerMonitor(commands.Cog):
         self.galaxy_state_refresh.start()
         self.monthly_prestige_rebuild.start()
         self.tournament_snapshot.start()
+        self.tournament_hourly_snapshot.start()
 
     async def cog_unload(self) -> None:
         self.engagements_pulse.cancel()
         self.galaxy_state_refresh.cancel()
         self.monthly_prestige_rebuild.cancel()
         self.tournament_snapshot.cancel()
+        self.tournament_hourly_snapshot.cancel()
 
     @tasks.loop(minutes=1)
     async def engagements_pulse(self):
@@ -53,16 +55,31 @@ class TimerMonitor(commands.Cog):
         except asyncio.TimeoutError:
             self.bot.logger.error("galaxy_state_refresh timed out after 6 minutes — skipping this cycle.")
 
-    @tasks.loop(minutes=5)
+    @tasks.loop(minutes=2)
     async def tournament_snapshot(self):
         try:
-            stored = await asyncio.wait_for(graphhandler.record_snapshot(self.bot), timeout=120.0)
+            stored = await asyncio.wait_for(graphhandler.record_snapshot(self.bot), timeout=60.0)
             if stored:
                 self.bot.logger.info(f"Tournament snapshot stored ({stored} fleets).")
         except asyncio.TimeoutError:
-            self.bot.logger.error("Tournament snapshot timed out after 2 minutes")
+            self.bot.logger.error("Tournament snapshot timed out after 1 minute")
         except Exception as e:
             self.bot.logger.error(f"Tournament snapshot error: {e}", exc_info=True)
+
+    @tasks.loop(hours=1)
+    async def tournament_hourly_snapshot(self):
+        try:
+            stored = await asyncio.wait_for(graphhandler.record_hourly_snapshot(self.bot), timeout=1800.0)
+            if stored:
+                self.bot.logger.info(f"Tournament hourly snapshot stored ({stored} fleets).")
+        except asyncio.TimeoutError:
+            self.bot.logger.error("Tournament hourly snapshot timed out after 30 minutes")
+        except Exception as e:
+            self.bot.logger.error(f"Tournament hourly snapshot error: {e}", exc_info=True)
+
+    @tournament_hourly_snapshot.before_loop
+    async def before_tournament_hourly_snapshot(self):
+        await self.bot.wait_until_ready()
 
     @tournament_snapshot.before_loop
     async def before_tournament_snapshot(self):

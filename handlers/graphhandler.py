@@ -24,7 +24,7 @@ from matplotlib.dates import DateFormatter, date2num
 from matplotlib.figure import Figure
 from sqlmodel import col, delete, select
 
-from database.models import TournamentSnapshot
+from database.models import TournamentAttempts, TournamentSnapshot
 from handlers.databasehandler import get_session
 
 if TYPE_CHECKING:
@@ -33,6 +33,8 @@ if TYPE_CHECKING:
 TOURNAMENT_LENGTH = timedelta(days=7)
 RANKING_TAKE = 200
 MAX_FLEETS = 20
+ATTACKS_PER_DAY = 6
+ATTEMPTS_API_DELAY = 10
 _CJK_FONT_PATH = "/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc"
 _COLORS = ["red", "green", "blue", "black", "purple", "orange", "magenta", "brown", "gray", "cyan", "orangered", "peru",
            "gold", "navy", "lime", "deeppink", "teal", "olive", "slateblue", "darkred"]
@@ -143,6 +145,42 @@ async def record_snapshot(bot: "FleetToolsBot") -> int:
     return len(rows)
 
 
+async def record_hourly_snapshot(bot: "FleetToolsBot") -> int:
+    """Tallies tournament attacks used per fleet (6 - tournament_bonus_score per member, out of 6 per member).
+    Calls list_users once per ranked fleet, ATTEMPTS_API_DELAY seconds apart to avoid rate limiting.
+    Does nothing outside the tournament. Returns the number of fleets stored."""
+    now = datetime.now(timezone.utc)
+    if not get_tournament_window(now)[2]:
+        return 0
+
+    alliances = await bot.api_manager.get_alliances_by_ranking(0, RANKING_TAKE)
+    rows: List[TournamentAttempts] = []
+    for index, alliance in enumerate(alliances):
+        if index:
+            await asyncio.sleep(ATTEMPTS_API_DELAY)
+        try:
+            users = await bot.api_manager.get_alliance_users(alliance.alliance_id)
+        except Exception as e:
+            bot.logger.warning(f"list_users failed for fleet {alliance.alliance_id}: {e}")
+            continue
+        used = sum(max(0, min(ATTACKS_PER_DAY, ATTACKS_PER_DAY - (u.tournament_bonus_score or 0))) for u in users)
+        rows.append(TournamentAttempts(alliance_id=alliance.alliance_id, timestamp=_naive(now),
+                                       used=used, maximum=len(users) * ATTACKS_PER_DAY))
+
+    if rows:
+        async with get_session() as session:
+            await session.exec(delete(TournamentAttempts).where(
+                col(TournamentAttempts.alliance_id).in_([r.alliance_id for r in rows])))
+            session.add_all(rows)
+    return len(rows)
+
+
+async def _load_attempts() -> Dict[int, Tuple[int, int]]:
+    async with get_session() as session:
+        result = await session.exec(select(TournamentAttempts))
+        return {a.alliance_id: (a.used, a.maximum) for a in result.all()}
+
+
 async def _load_snapshots(start: datetime, end: datetime) -> List[TournamentSnapshot]:
     async with get_session() as session:
         result = await session.exec(
@@ -154,7 +192,9 @@ async def _load_snapshots(start: datetime, end: datetime) -> List[TournamentSnap
 
 
 def _select_series(snapshots: List[TournamentSnapshot], division_ids: Optional[set],
-                   places: Optional[Tuple[int, int]], start: datetime) -> List[Tuple[str, List[datetime], List[int]]]:
+                   places: Optional[Tuple[int, int]], start: datetime,
+                   attempts: Optional[Dict[int, Tuple[int, int]]] = None) -> List[Tuple[str, List[datetime], List[int]]]:
+    attempts = attempts or {}
     latest_time = snapshots[-1].timestamp
     standings = [s for s in snapshots if s.timestamp == latest_time
                  and (division_ids is None or s.division_design_id in division_ids)]
@@ -166,7 +206,10 @@ def _select_series(snapshots: List[TournamentSnapshot], division_ids: Optional[s
         raise GraphInputError("No fleets found for that division/places.")
 
     series: Dict[int, Tuple[str, List[datetime], List[int]]] = {
-        s.alliance_id: (s.alliance_name, [], []) for s in standings
+        s.alliance_id: (
+            f"{s.alliance_name} ({attempts[s.alliance_id][0]}/{attempts[s.alliance_id][1]})"
+            if s.alliance_id in attempts else s.alliance_name, [], [])
+        for s in standings
     }
     for snapshot in snapshots:
         entry = series.get(snapshot.alliance_id)
@@ -243,7 +286,7 @@ async def build_graph(bot: "FleetToolsBot", division: Optional[str], places: Opt
         if division:
             letters = await bot.api_manager.get_division_letter_map()
             division_ids = {did for did, letter in letters.items() if letter.lower() == division.lower()}
-        series_list = _select_series(snapshots, division_ids, places_range, start)
+        series_list = _select_series(snapshots, division_ids, places_range, start, await _load_attempts())
         cached = await asyncio.get_running_loop().run_in_executor(None, render_graph, series_list, start, end)
         for key in [k for k in _graph_cache if k[3] != end]:
             del _graph_cache[key]

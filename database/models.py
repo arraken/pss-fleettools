@@ -54,6 +54,16 @@ class TournamentSnapshot(SQLModel, table=True):
     stars: int
 
 
+class TournamentAttempts(SQLModel, table=True):
+    """Latest hourly tally of tournament attacks used by a fleet (one row per fleet, UTC naive)."""
+    __tablename__ = "tournament_attempts"
+
+    alliance_id: int = Field(primary_key=True)
+    timestamp: datetime
+    used: int
+    maximum: int
+
+
 class FleetRoleMappingDB(SQLModel, table=True):
     """Maps a fleet name to a Discord role ID for engagement alerts.
     Loaded dynamically; populate via admin commands or direct DB edits."""
