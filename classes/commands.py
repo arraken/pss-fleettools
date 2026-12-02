@@ -248,6 +248,7 @@ class Commands(commands.Cog):
     @app_commands.command(name="player_history", description="Show a player's entire recorded history as a table image")
     @app_commands.describe(player="Player name or numeric player ID")
     async def player_history(self, interaction: discord.Interaction, player: str):
+        from pss_fleet_data.core.exceptions import UserNotFoundError
         from handlers import playerhistoryhandler
 
         await interaction.response.defer()
@@ -258,7 +259,13 @@ class Commands(commands.Cog):
                 await interaction.followup.send(f"❌ {e}", ephemeral=True)
                 return
 
-            history = await playerhistoryhandler.fetch_full_user_history(self.bot, user_id)
+            try:
+                history = await playerhistoryhandler.fetch_full_user_history(self.bot, user_id)
+            except UserNotFoundError:
+                await interaction.followup.send(
+                    f"❌ **{player_name}** was not found in any tournament history data.", ephemeral=True
+                )
+                return
             if not history:
                 await interaction.followup.send(f"❌ No history found for **{player_name}**.", ephemeral=True)
                 return
@@ -273,7 +280,6 @@ class Commands(commands.Cog):
             self.bot.logger.error(f"Error in /player_history: {e}", exc_info=e)
             await interaction.followup.send("❌ Error fetching player history.", ephemeral=True)
 
-    @app_commands.guilds(discord.Object(id=DEV_GUILD_ID))
     @app_commands.command(name="graph", description="Plot tournament stars (live during a tournament, otherwise the last one)")
     @app_commands.describe(
         division="Division letter",
