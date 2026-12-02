@@ -87,6 +87,8 @@ class FleetToolsBot(commands.Bot):
         try:
             async with get_session() as session:
                 removed = await databasehandler.delete_guild_alert_channels(session, guild_id, channel_type)
+                if channel_type is None:
+                    removed += await databasehandler.delete_guild_fleet_alerts(session, guild_id)
                 if channel_type in (None, "market"):
                     removed += await databasehandler.delete_guild_alert_channels(session, guild_id, "marketwatch")
             if self.api_manager:

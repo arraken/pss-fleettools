@@ -19,13 +19,7 @@ class TimerMonitor(commands.Cog):
     def __init__(self, bot: "FleetToolsBot"):
         self.bot = bot
 
-        # TODO: load this dynamically from the fleet_role_mappings DB table.
-        # Structure: { "FleetName": {"admin_id": <discord_role_id>} }
-        # Use databasehandler.get_all_fleet_role_mappings() when ready.
-        self.admin_role_mapping: Dict[str, Dict[str, int]] = {}
-
     async def cog_load(self) -> None:
-        await self._load_admin_role_mapping()
         self.engagements_pulse.start()
         self.galaxy_state_refresh.start()
         self.monthly_prestige_rebuild.start()
@@ -172,41 +166,32 @@ class TimerMonitor(commands.Cog):
             self.bot.logger.info(f"Error during engagement cache sync {e}")
             return 0
 
-    async def _load_admin_role_mapping(self) -> None:
-        """Populate admin_role_mapping from the fleet_role_mappings DB table."""
-        try:
-            async with get_session() as session:
-                rows = await databasehandler.get_all_fleet_role_mappings(session)
-            self.admin_role_mapping = {
-                name: {"admin_id": row.admin_role_id}
-                for name, row in rows.items()
-            }
-            self.bot.logger.info(f"Loaded {len(self.admin_role_mapping)} fleet role mappings.")
-        except Exception as e:
-            self.bot.logger.error(f"Failed to load fleet role mappings: {e}", exc_info=True)
+    async def _load_guild_alert_targets(self) -> Dict[int, dict]:
+        """Returns {guild_id: {"channel_id": int, "fleets": {fleet_key: role_id | None}}} for guilds with a channel set."""
+        async with get_session() as session:
+            channels = await databasehandler.get_all_alert_channels(session, channel_type="engagements")
+            fleets = await databasehandler.get_guild_fleet_alerts(session)
 
-    async def _get_engagement_alert_channel(self):
-        """Resolve the engagement alert channel from the DB."""
-        try:
-            async with get_session() as session:
-                rows = await databasehandler.get_all_alert_channels(session, channel_type="engagements")
-            for row in rows:
-                channel = await self.bot.retrieve_channel(row.channel_id)
-                if channel:
-                    return channel
-        except Exception as e:
-            self.bot.logger.error(f"Error resolving engagement alert channel: {e}", exc_info=True)
-        return None
+        targets: Dict[int, dict] = {row.guild_id: {"channel_id": row.channel_id, "fleets": {}} for row in channels}
+        for fleet in fleets:
+            if fleet.guild_id in targets:
+                targets[fleet.guild_id]["fleets"][fleet.fleet_key] = fleet.role_id
+        return targets
 
     async def check_and_alert_new_engagements(self, new_engagements: List[EngagementSystemData]) -> None:
         if not new_engagements:
             return
 
-        channel = await self._get_engagement_alert_channel()
-        if not channel:
-            self.bot.logger.error("Engagement alert channel not found — skipping alerts.")
+        try:
+            targets = await self._load_guild_alert_targets()
+        except Exception as e:
+            self.bot.logger.error(f"Error loading engagement alert targets: {e}", exc_info=True)
             return
 
+        if not targets:
+            return
+
+        embeds: Dict[int, discord.Embed] = {}
         for engagement in new_engagements:
             # Get system name
             system_name = STAR_SYSTEMS.get(engagement.system_id, f"System #{engagement.system_id}")
@@ -280,17 +265,33 @@ class TimerMonitor(commands.Cog):
 
             embed.timestamp = datetime.now(timezone.utc)
 
-            # Check if defender matches a fleet in the map
-            admin_role_id = self.admin_role_mapping[engagement.defender]["admin_id"] if engagement.defender in self.admin_role_mapping else None
+            embeds[engagement.engagement_id] = embed
 
-            # Only send role_mention if the engagement is < 10 minutes from starting because database stuff is being weird and sometimes engagements are detected late and we don't want to ping for old engagements
-            engagement_age = datetime.now(timezone.utc) - engagement.start_time
-            if admin_role_id and engagement_age < timedelta(minutes=10) and engagement.engagement_type != "raiding":
-                role_mention = f"<@&{admin_role_id}>, RED ALERT - SHIELDS TO FULL"
-                await channel.send(role_mention, embed=embed)
-                if admin_role_id == 1478848490237989057: # If it's Dynasty ping Spoeb in dev server
-                    dev_channel = await self.bot.retrieve_channel(1389338216099745862)
-                    await dev_channel.send(role_mention, embed=embed)
-            else:
-                # Send without role mention
-                await channel.send(embed=embed)
+        for guild_id, target in targets.items():
+            fleets: Dict[str, Optional[int]] = target["fleets"]
+            relevant = [
+                e for e in new_engagements
+                if (e.attacker or "").strip().lower() in fleets or (e.defender or "").strip().lower() in fleets
+            ]
+            if not relevant:
+                continue
+
+            channel = await self.bot.retrieve_channel(target["channel_id"])
+            if not channel:
+                self.bot.logger.warning(f"Engagement alert channel {target['channel_id']} not found for guild {guild_id} — skipping.")
+                continue
+
+            for engagement in relevant:
+                embed = embeds[engagement.engagement_id]
+                role_id = fleets.get((engagement.defender or "").strip().lower())
+
+                # Only ping if the engagement started < 10 minutes ago; late-detected engagements shouldn't ping.
+                engagement_age = datetime.now(timezone.utc) - engagement.start_time
+                try:
+                    if role_id and engagement_age < timedelta(minutes=10) and engagement.engagement_type != "raiding":
+                        await channel.send(f"<@&{role_id}>, RED ALERT - SHIELDS TO FULL", embed=embed)
+                    else:
+                        await channel.send(embed=embed)
+                except Exception as e:
+                    self.bot.logger.error(f"Failed to send engagement alert to guild {guild_id}: {e}", exc_info=True)
+                    break

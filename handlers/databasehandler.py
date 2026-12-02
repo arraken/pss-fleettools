@@ -241,3 +241,42 @@ async def delete_alert_channel(session: AsyncSession, guild_id: int, channel_typ
     return True
 
 
+async def get_guild_fleet_alerts(session: AsyncSession, guild_id: Optional[int] = None) -> List[models.GuildFleetAlertDB]:
+    """Returns registered alert fleets for one guild, or for every guild when guild_id is None."""
+    stmt = select(models.GuildFleetAlertDB)
+    if guild_id is not None:
+        stmt = stmt.where(models.GuildFleetAlertDB.guild_id == guild_id)
+    return list((await session.exec(stmt.order_by(models.GuildFleetAlertDB.fleet_name))).all())
+
+
+async def upsert_guild_fleet_alert(session: AsyncSession, guild_id: int, fleet_name: str, role_id: Optional[int]) -> models.GuildFleetAlertDB:
+    """Registers a fleet for a guild. An omitted role_id keeps the existing role on update."""
+    key = fleet_name.strip().lower()
+    stmt = select(models.GuildFleetAlertDB).where(
+        models.GuildFleetAlertDB.guild_id == guild_id,
+        models.GuildFleetAlertDB.fleet_key == key,
+    )
+    row = (await session.exec(stmt)).first()
+    if row:
+        row.fleet_name = fleet_name.strip()
+        if role_id is not None:
+            row.role_id = role_id
+    else:
+        row = models.GuildFleetAlertDB(guild_id=guild_id, fleet_key=key, fleet_name=fleet_name.strip(), role_id=role_id)
+    session.add(row)
+    await session.flush()
+    return row
+
+
+async def delete_guild_fleet_alerts(session: AsyncSession, guild_id: int, fleet_name: Optional[str] = None) -> int:
+    """Deletes one registered fleet for a guild (or all of them). Returns the number removed."""
+    stmt = select(models.GuildFleetAlertDB).where(models.GuildFleetAlertDB.guild_id == guild_id)
+    if fleet_name is not None:
+        stmt = stmt.where(models.GuildFleetAlertDB.fleet_key == fleet_name.strip().lower())
+    rows = list((await session.exec(stmt)).all())
+    for row in rows:
+        await session.delete(row)
+    await session.flush()
+    return len(rows)
+
+

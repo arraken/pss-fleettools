@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from typing import Optional
 
+from sqlalchemy import UniqueConstraint
 from sqlmodel import Field, SQLModel
 
 class Engagement(SQLModel, table=True):
@@ -86,6 +87,20 @@ class AlertChannelDB(SQLModel, table=True):
     channel_id: int
     channel_type: str = Field(default="engagements")  # e.g. "engagements", "galaxy"
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+class GuildFleetAlertDB(SQLModel, table=True):
+    """A fleet a Discord server wants engagement alerts for, with an optional role to ping
+    when that fleet is the defender. Configured via /engagement_alerts."""
+    __tablename__ = "guild_fleet_alerts"
+    __table_args__ = (UniqueConstraint("guild_id", "fleet_key"),)
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    guild_id: int = Field(index=True)
+    fleet_key: str = Field(index=True)  # lower-cased fleet name used for matching
+    fleet_name: str
+    role_id: Optional[int] = Field(default=None)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
 
 class SystemTargetDB(SQLModel, table=True):
     """Stores targeting data by fleet ID and system ID"""

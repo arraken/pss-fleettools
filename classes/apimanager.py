@@ -528,6 +528,13 @@ class ApiManager:
     async def get_alliances_by_ranking(self, skip: int, take: int):
         return await self._make_api_call(self.client.alliance_service.list_alliances_by_ranking, skip, take)
 
+    async def get_alliance(self, alliance_id: int):
+        async def _call():
+            token = await self.get_token()
+            return await self.client.alliance_service.get_alliance(token, alliance_id)
+
+        return await self._make_api_call(_call)
+
     async def get_alliance_users(self, alliance_id: int, skip: int = 0, take: int = 200):
         async def _call():
             token = await self.get_token()

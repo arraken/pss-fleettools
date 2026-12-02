@@ -282,19 +282,23 @@ class Commands(commands.Cog):
 
     @app_commands.command(name="graph", description="Plot tournament stars (live during a tournament, otherwise the last one)")
     @app_commands.describe(
-        division="Division letter",
+        division="Division letter (A-D, any case)",
         places="Range of places, e.g. 1-5 or 1 to 5",
         period="Length of period, e.g. '1 day 12 hours' (minute, hour, day, week, month)",
     )
-    @app_commands.choices(division=[app_commands.Choice(name=d.upper(), value=d) for d in "abcd"])
     @app_commands.guild_only()
-    async def graph(self, interaction: discord.Interaction, division: Optional[app_commands.Choice[str]] = None,
+    async def graph(self, interaction: discord.Interaction, division: Optional[str] = None,
                     places: Optional[str] = None, period: Optional[str] = None):
         from handlers import graphhandler
 
+        division = division.strip().lower() if division else None
+        if division and division not in ("a", "b", "c", "d"):
+            await interaction.response.send_message("❌ Division must be A, B, C or D.", ephemeral=True)
+            return
+
         await interaction.response.defer()
         try:
-            image = await graphhandler.build_graph(self.bot, division.value if division else None, places, period)
+            image = await graphhandler.build_graph(self.bot, division, places, period)
             await interaction.followup.send(file=discord.File(image, filename="graph.png"))
         except graphhandler.GraphInputError as e:
             await interaction.followup.send(f"❌ {e}", ephemeral=True)
@@ -396,6 +400,19 @@ class Commands(commands.Cog):
         )
 
         embed.add_field(
+            name="`/engagement_alerts`",
+            value=(
+                "**Admin only.** Sets up new-engagement alerts for this server. Run with no options to see the current setup.\n"
+                "**Optional**\n"
+                "• `channel` — where alerts are posted.\n"
+                "• `fleet` — fleet name or ID to watch (alerts when it attacks or defends). Run again to register more fleets.\n"
+                "• `role` — with `fleet`: role pinged when that fleet is the defender.\n"
+                "• `remove` — with `fleet` removes it; alone removes the alert channel."
+            ),
+            inline=False,
+        )
+
+        embed.add_field(
             name="`/player_history`",
             value=(
                 "Show a player's entire recorded month-by-month history (rank, fleet, division, stars, trophies) "
@@ -480,6 +497,74 @@ class Commands(commands.Cog):
         except Exception as e:
             self.bot.logger.error(f"Error in /set_pusher_channel: {e}", exc_info=e)
             await interaction.followup.send("❌ Failed to update the pusher channel.", ephemeral=True)
+
+    @app_commands.command(name="engagement_alerts", description="Configure this server's engagement alerts (channel, fleets, ping role)")
+    @app_commands.describe(
+        channel="Channel to post alerts in",
+        fleet="Fleet name or numeric fleet ID to get alerts for (as attacker or defender)",
+        role="Role to ping when that fleet is being attacked (optional)",
+        remove="Remove the given fleet, or the alert channel if no fleet is given",
+    )
+    @app_commands.guild_only()
+    @app_commands.checks.has_permissions(administrator=True)
+    async def engagement_alerts(self, interaction: discord.Interaction, channel: Optional[discord.TextChannel] = None,
+                                fleet: Optional[str] = None, role: Optional[discord.Role] = None, remove: bool = False):
+        await interaction.response.defer(ephemeral=True)
+        guild_id = interaction.guild.id
+        fleet = fleet.strip() if fleet else None
+
+        if fleet and fleet.isdigit():
+            try:
+                alliance = await self.bot.api_manager.get_alliance(int(fleet))
+            except Exception as e:
+                self.bot.logger.error(f"/engagement_alerts: fleet ID lookup failed for {fleet}: {e}", exc_info=e)
+                alliance = None
+            if not alliance or not getattr(alliance, "alliance_name", None):
+                await interaction.followup.send(f"❌ No fleet found with ID `{fleet}`.", ephemeral=True)
+                return
+            fleet = alliance.alliance_name
+
+        if fleet == "":
+            fleet = None
+
+        try:
+            lines: list[str] = []
+            async with get_session() as session:
+                if remove:
+                    if fleet:
+                        removed = await databasehandler.delete_guild_fleet_alerts(session, guild_id, fleet)
+                        lines.append(f"🛑 **{fleet}** removed from alerts." if removed else f"ℹ️ **{fleet}** wasn't registered.")
+                    else:
+                        removed = await databasehandler.delete_alert_channel(session, guild_id, "engagements")
+                        lines.append("🛑 Alert channel removed — alerts are off." if removed else "ℹ️ No alert channel was set.")
+                else:
+                    if channel:
+                        await databasehandler.upsert_alert_channel(session, guild_id, channel.id, "engagements")
+                        lines.append(f"✅ Alerts will post in {channel.mention}.")
+                    if fleet:
+                        await databasehandler.upsert_guild_fleet_alert(session, guild_id, fleet, role.id if role else None)
+                        lines.append(f"✅ Registered **{fleet}**" + (f", pinging {role.mention} when it's attacked." if role else "."))
+                    elif role:
+                        lines.append("⚠️ Provide `fleet` along with `role` to set a ping role.")
+
+                channel_row = await databasehandler.get_alert_channel(session, guild_id, "engagements")
+                fleet_rows = await databasehandler.get_guild_fleet_alerts(session, guild_id)
+
+            lines.append("")
+            lines.append("**Current setup**")
+            lines.append(f"Channel: <#{channel_row.channel_id}>" if channel_row else "Channel: not set")
+            if fleet_rows:
+                for row in fleet_rows:
+                    lines.append(f"• **{row.fleet_name}** — " + (f"<@&{row.role_id}>" if row.role_id else "no ping role"))
+            else:
+                lines.append("Fleets: none registered")
+            if not channel_row or not fleet_rows:
+                lines.append("\nAlerts are sent only once both a channel and at least one fleet are set.")
+
+            await interaction.followup.send("\n".join(lines), ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+        except Exception as e:
+            self.bot.logger.error(f"Error in /engagement_alerts: {e}", exc_info=e)
+            await interaction.followup.send("❌ Failed to update engagement alerts.", ephemeral=True)
 
     @app_commands.command(name="prestige_status", description="Show prestige recipe cache/storage status")
     async def prestige_status(self, interaction: discord.Interaction):
