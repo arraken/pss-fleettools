@@ -7,6 +7,13 @@ from discord.ext import commands
 LOG_CHANNEL_ID = 1485646667196923914
 DEV_GUILD_ID = 1266151057835294730
 
+def describe_interaction(interaction: discord.Interaction) -> str:
+    """Server/channel/user context for log lines."""
+    guild = interaction.guild
+    where = f"guild={guild.name} ({guild.id})" if guild else f"guild_id={interaction.guild_id} (unknown/DM)"
+    return f"user={interaction.user}, {where}, channel={interaction.channel_id}"
+
+
 class FleetToolsBot(commands.Bot):
     def __init__(self, intents: discord.Intents | None = None):
         if intents is None:
@@ -61,7 +68,13 @@ class FleetToolsBot(commands.Bot):
 
     async def on_app_command_error(self, interaction: discord.Interaction, error: Exception) -> None:
         cmd = interaction.command.name if interaction.command else "unknown"
-        self.logger.error(f"Unhandled error in /{cmd} (user={interaction.user}): {error}", exc_info=error)
+        ctx = describe_interaction(interaction)
+        cause = getattr(error, "original", error)
+        if isinstance(cause, discord.NotFound) and cause.code == 10062:
+            # Interaction token expired (>3s before ack); nothing can be sent back.
+            self.logger.warning(f"Interaction expired before /{cmd} could respond ({ctx})")
+            return
+        self.logger.error(f"Unhandled error in /{cmd} ({ctx}): {error}", exc_info=error)
         msg = "❌ Something went wrong running that command."
         try:
             if interaction.response.is_done():

@@ -6,6 +6,7 @@ import pssapi
 from discord import app_commands
 from discord.ext import commands
 
+from classes.bot import describe_interaction
 from handlers import fleetwarshandler, databasehandler
 from handlers.databasehandler import get_session
 
@@ -27,7 +28,7 @@ class Commands(commands.Cog):
             await interaction.followup.send(embed=embed)
 
         except Exception as e:
-            self.bot.logger.error(f"Error in /engagements: {e}", exc_info=e)
+            self.bot.logger.error(f"Error in /engagements ({describe_interaction(interaction)}): {e}", exc_info=e)
             await interaction.followup.send("❌ Error fetching engagements.", ephemeral=True)
 
     @app_commands.command(name="engagement_stats", description="Show detailed stats for a specific engagement")
@@ -41,7 +42,7 @@ class Commands(commands.Cog):
             else:
                 await interaction.followup.send(embed=embed)
         except Exception as e:
-            self.bot.logger.error(f"Error in /engagement_stats: {e}", exc_info=e)
+            self.bot.logger.error(f"Error in /engagement_stats ({describe_interaction(interaction)}): {e}", exc_info=e)
             await interaction.followup.send("❌ Error fetching engagement stats.", ephemeral=True)
 
     @app_commands.command(name="galaxy_status", description="View all star systems with cooldown times and owners")
@@ -136,7 +137,7 @@ class Commands(commands.Cog):
         embed.set_footer(text="🟢 Attackable NOW  •  🟡 Active Engagement  •  🔴 On cooldown")
         embed.timestamp = discord.utils.utcnow()
 
-        await interaction.channel.send(embed=embed)
+        await interaction.followup.send(embed=embed)
 
     @app_commands.command(name="prestige_calculator", description="Generates prestige paths (if any) for the crew for that player")
     @app_commands.choices(min_rarity=[
@@ -158,12 +159,12 @@ class Commands(commands.Cog):
                 timeout=180)
         except asyncio.TimeoutError:
             self.bot.logger.error(
-                f"/prestige_calculator timed out after 180s: player={player_name!r} target={target_crew_name!r} "
+                f"/prestige_calculator timed out after 180s ({describe_interaction(interaction)}): player={player_name!r} target={target_crew_name!r} "
                 f"exclude={exclude!r} min_rarity={min_rarity} min_level={min_level}")
             await interaction.followup.send("❌ The prestige calculation timed out. Please try again later.")
         except Exception as e:
             self.bot.logger.error(
-                f"Error in /prestige_calculator: player={player_name!r} target={target_crew_name!r}: {e}",
+                f"Error in /prestige_calculator ({describe_interaction(interaction)}): player={player_name!r} target={target_crew_name!r}: {e}",
                 exc_info=e)
             await interaction.followup.send("❌ Error calculating prestige paths.")
 
@@ -277,7 +278,7 @@ class Commands(commands.Cog):
             file = discord.File(image_buffer, filename=f"{player_name}_history.png")
             await interaction.followup.send(file=file)
         except Exception as e:
-            self.bot.logger.error(f"Error in /player_history: {e}", exc_info=e)
+            self.bot.logger.error(f"Error in /player_history ({describe_interaction(interaction)}): {e}", exc_info=e)
             await interaction.followup.send("❌ Error fetching player history.", ephemeral=True)
 
     @app_commands.command(name="graph", description="Plot tournament stars (live during a tournament, otherwise the last one)")
@@ -303,7 +304,7 @@ class Commands(commands.Cog):
         except graphhandler.GraphInputError as e:
             await interaction.followup.send(f"❌ {e}", ephemeral=True)
         except Exception as e:
-            self.bot.logger.error(f"Error in /graph: {e}", exc_info=e)
+            self.bot.logger.error(f"Error in /graph ({describe_interaction(interaction)}): {e}", exc_info=e)
             await interaction.followup.send("❌ Error generating graph.", ephemeral=True)
 
     @app_commands.command(name="search_engagements", description="Search engagements for the fleet name and number of engagements to return")
@@ -322,7 +323,7 @@ class Commands(commands.Cog):
             embed = await fleetwarshandler.create_engagement_search_embed(engagements, fleet_name)
             await interaction.followup.send(embed=embed)
         except Exception as e:
-            self.bot.logger.error(f"Error in /search_engagements: {e}", exc_info=e)
+            self.bot.logger.error(f"Error in /search_engagements ({describe_interaction(interaction)}): {e}", exc_info=e)
             await interaction.followup.send("❌ Error searching engagements.", ephemeral=True)
 
     @app_commands.command(name="helpfleettools", description="List all available FleetTools commands and their arguments")
@@ -495,7 +496,7 @@ class Commands(commands.Cog):
                     self.bot.api_manager.set_pusher_channel(channel_type, guild_id, channel.id)
                     await interaction.followup.send(f"✅ `{channel_type}` ({label}) will now post to {channel.mention}.", ephemeral=True)
         except Exception as e:
-            self.bot.logger.error(f"Error in /set_pusher_channel: {e}", exc_info=e)
+            self.bot.logger.error(f"Error in /set_pusher_channel ({describe_interaction(interaction)}): {e}", exc_info=e)
             await interaction.followup.send("❌ Failed to update the pusher channel.", ephemeral=True)
 
     @app_commands.command(name="engagement_alerts", description="Configure this server's engagement alerts (channel, fleets, ping role)")
@@ -563,7 +564,7 @@ class Commands(commands.Cog):
 
             await interaction.followup.send("\n".join(lines), ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
         except Exception as e:
-            self.bot.logger.error(f"Error in /engagement_alerts: {e}", exc_info=e)
+            self.bot.logger.error(f"Error in /engagement_alerts ({describe_interaction(interaction)}): {e}", exc_info=e)
             await interaction.followup.send("❌ Failed to update engagement alerts.", ephemeral=True)
 
     @app_commands.command(name="prestige_status", description="Show prestige recipe cache/storage status")

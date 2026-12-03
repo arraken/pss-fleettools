@@ -293,5 +293,5 @@ class TimerMonitor(commands.Cog):
                     else:
                         await channel.send(embed=embed)
                 except Exception as e:
-                    self.bot.logger.error(f"Failed to send engagement alert to guild {guild_id}: {e}", exc_info=True)
+                    self.bot.logger.error(f"Failed to send engagement alert to guild {g.name if (g := self.bot.get_guild(guild_id)) else 'unknown'} ({guild_id}), channel {target['channel_id']}: {e}", exc_info=True)
                     break
